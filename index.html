@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+    <meta charset="UTF-8">
+    <title>Sanalika Real Multiplayer</title>
+    <!-- مكتبة PubNub للربط المباشر الفوري -->
+    <script src="https://cdn.pubnub.com/sdk/javascript/pubnub.4.29.9.min.js"></script>
+    <style>
+        body { margin: 0; background: #1e1e2f; display: flex; flex-direction: column; align-items: center; font-family: sans-serif; color: #fff; }
+        #infoPanel { margin-top: 15px; background: #2d2d44; padding: 10px 20px; border-radius: 8px; font-weight: bold; }
+        #gameCanvas { background: #87CEEB; border: 4px solid #fff; box-shadow: 0 10px 25px rgba(0,0,0,0.5); margin-top: 15px; cursor: pointer; }
+        #chatBox { margin-top: 15px; display: flex; gap: 10px; }
+        input { padding: 10px; width: 300px; border-radius: 5px; border: none; outline: none; }
+        button { padding: 10px 20px; border-radius: 5px; border: none; background: #28a745; color: white; cursor: pointer; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div id="infoPanel">
+        اختر شخصيتك: 
+        <button onclick="selectPlayer('p1')" style="background:#ff4757;">اللاعب 1 (أحمر)</button> 
+        <button onclick="selectPlayer('p2')" style="background:#2ed573;">اللاعب 2 (أخضر)</button>
+    </div>
+
+    <canvas id="gameCanvas" width="800" height="400"></canvas>
+    
+    <div id="chatBox">
+        <input type="text" id="chatInput" placeholder="اكتب رسالة..." onkeydown="if(event.key==='Enter') sendMessage()" />
+        <button onclick="sendMessage()">إرسال</button>
+    </div>
+
+<script>
+// إعداد السيرفر المباشر
+const pubnub = new PubNub({
+    publishKey: 'pub-c-806fa1da-6fa7-402c-a22a-cf91d90479f1',
+    subscribeKey: 'sub-c-1fa5a7ac-6db2-11ee-a8fb-26ae173e65ee',
+    uuid: 'user-' + Math.random().toString(36).substr(2, 9)
+});
+
+let myId = null;
+const players = {
+    p1: { x: 200, y: 300, targetX: 200, targetY: 300, color: '#ff4757', message: '', msgTimer: 0 },
+    p2: { x: 600, y: 300, targetX: 600, targetY: 300, color: '#2ed573', message: '', msgTimer: 0 }
+};
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+function selectPlayer(id) {
+    myId = id;
+    document.getElementById('infoPanel').innerText = `أنت تلعب الآن بـ: ${id === 'p1' ? 'اللاعب 1 (الأحمر)' : 'اللاعب 2 (الأخضر)'}`;
+    
+    // الاشتراك في قناة اللعبة
+    pubnub.subscribe({ channels: ['sanalika_room_1'] });
+}
+
+// استقبال الحركة والشات من اللاعب الآخر
+pubnub.addListener({
+    message: function(event) {
+        const data = event.message;
+        if (data.sender !== myId && players[data.sender]) {
+            players[data.sender].targetX = data.targetX;
+            players[data.sender].targetY = data.targetY;
+            if (data.message) {
+                players[data.sender].message = data.message;
+                players[data.sender].msgTimer = 180;
+            }
+        }
+    }
+});
+
+canvas.addEventListener('click', (e) => {
+    if (!myId) return alert('اضغط فوق واختار أنت اللاعب 1 أم 2 الأول!');
+    const rect = canvas.getBoundingClientRect();
+    players[myId].targetX = e.clientX - rect.left;
+    players[myId].targetY = e.clientY - rect.top;
+    sendData();
+});
+
+function sendMessage() {
+    if (!myId) return alert('اختار اللاعب الأول!');
+    const input = document.getElementById('chatInput');
+    if (input.value.trim() !== '') {
+        players[myId].message = input.value;
+        players[myId].msgTimer = 180;
+        sendData();
+        input.value = '';
+    }
+}
+
+function sendData() {
+    if (myId) {
+        pubnub.publish({
+            channel: 'sanalika_room_1',
+            message: {
+                sender: myId,
+                targetX: players[myId].targetX,
+                targetY: players[myId].targetY,
+                message: players[myId].message
+            }
+        });
+    }
+}
+
+function update() {
+    ['p1', 'p2'].forEach(id => {
+        const p = players[id];
+        const dx = p.targetX - p.x;
+        const dy = p.targetY - p.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist > 4) {
+            p.x += (dx / dist) * 4;
+            p.y += (dy / dist) * 4;
+        }
+    });
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    // الأرضية
+    ctx.fillStyle = '#7bed9f';
+    ctx.fillRect(0, 200, canvas.width, 200);
+
+    ['p1', 'p2'].forEach(id => {
+        const p = players[id];
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 20, 0, Math.PI * 2);
+        ctx.fillStyle = p.color;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#fff';
+        ctx.stroke();
+
+        // الفقاعة الصغرى للشات
+        if (p.message && p.msgTimer > 0) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(p.x - 50, p.y - 60, 100, 30);
+            ctx.strokeStyle = '#000';
+            ctx.strokeRect(p.x - 50, p.y - 60, 100, 30);
+            ctx.fillStyle = '#000000';
+            ctx.font = '12px Tahoma';
+            ctx.textAlign = 'center';
+            ctx.fillText(p.message, p.x, p.y - 40);
+            p.msgTimer--;
+        }
+    });
+}
+
+function gameLoop() {
+    update();
+    draw();
+    requestAnimationFrame(gameLoop);
+}
+gameLoop();
+</script>
+</body>
+</html>
